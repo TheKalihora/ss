@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>CAST SEKANSI - Test Versiyonu</title>
+  <style>
+    :root{--bg:#0d0d1a;--card:#1a1a2e;--purple:#7943ff;--orange:#ff9900;--green:#39ff14;--red:#ff3131;--gray:#ccc}
+    body{margin:0;font-family:"Arial Black",sans-serif;background:var(--bg);color:#fff;display:flex;justify-content:center;align-items:center;min-height:100vh;user-select:none;overflow:hidden}
+    .game{width:95%;max-width:460px;padding:30px 20px;background:var(--card);border:3px solid var(--purple);border-radius:20px;box-shadow:0 0 30px rgba(121,67,255,.6);text-align:center}
+    h2{color:var(--orange);text-shadow:0 0 10px var(--orange);font-size:2em;margin:0}
+    #message{min-height:50px;margin:15px 0;color:var(--gray)}
+    #sequence-display{background:#222; border:2px solid var(--purple);border-radius:12px;padding:25px;font-size:3em;margin:20px 0;min-height:80px;display:flex;align-items:center;justify-content:center}
+    #input-area{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-top:20px}
+    .icon-button{font-size:2.2em;padding:18px;border:3px solid var(--orange);background:var(--card);border-radius:12px;cursor:pointer;box-shadow:0 0 15px rgba(255,153,0,.6);transition:.15s}
+    .icon-button:active{transform:scale(.9);box-shadow:0 0 35px var(--orange)}
+    .btn{padding:16px;font-size:1.3em;margin:10px auto;background:var(--orange);color:#000;border:none;border-radius:12px;width:90%;max-width:380px;cursor:pointer;font-weight:bold;box-shadow:0 5px 20px rgba(255,153,0,.7);transition:.2s}
+    .btn:hover{background:#ffb84d}
+    .hidden{display:none!important}
+    .disabled{pointer-events:none;opacity:.5}
+    @keyframes pulse{0%,100%{box-shadow:0 0 20px #39ff14}50%{box-shadow:0 0 60px #39ff14}}
+    .pulse{animation:pulse 1.8s infinite;background:linear-gradient(45deg,#7943ff,#39ff14)!important}
+  </style>
+
+  <script src="https://unpkg.com/viem@2.x/dist/viem.min.js"></script>
+  <script src="https://unpkg.com/@walletconnect/modal@2"></script>
+</head>
+<body>
+<div class="game">
+  <h2>CAST SEKANSI</h2>
+  <p id="message">0.1 USDC öde ve oyuna başla. 5. seviyeye ulaş, NFT kupayı mint et!</p>
+
+  <div id="gameArea" class="hidden">
+    <div id="level">Seviye: 0</div>
+    <div id="timer">SÜRE: 0.00s</div>
+    <div id="sequence-display">HAZIR</div>
+    <div id="input-area" class="disabled">
+      <button class="icon-button" data-i="🟣">🟣</button>
+      <button class="icon-button" data-i="🟠">🟠</button>
+      <button class="icon-button" data-i="🟢">🟢</button>
+      <button class="icon-button" data-i="🔵">🔵</button>
+      <button class="icon-button" data-i="⚫">⚫</button>
+    </div>
+  </div>
+
+  <button class="btn" id="start">0.1 USDC İLE OYUNA BAŞLA</button>
+  <button class="btn hidden pulse" id="mint">🏆 TROPHY MINT ET (1 USDC)</button>
+  <button class="btn hidden" id="continue">SKOR İÇİN DEVAM ET</button>
+  <button class="btn hidden" id="restart">TEKRAR DENE</button>
+</div>
+
+<script>
+// Senin ayarların (değiştirmeden kullan)
+const MY_WALLET      = "0x847a7F81Bf84D0218d85A0815b840d4EFa643ea0";        // 0.1 USDC buraya gider
+const ZORA_CONTRACT  = "0xf466c861c29edab79779a0c967525588095479dc";        // NFT kontratın
+const PROJECT_ID     = "7c82707d38d9983df7af6045833ec181";                    // WalletConnect ID'n
+
+const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"; // Base USDC
+const ICONS = ["🟣","🟠","🟢","🔵","⚫"];
+
+let level=0, seq=[], inputIdx=0, active=false, startMs, timer, score=0;
+
+const $ = id => document.getElementById(id);
+const startBtn = $("start"), mintBtn = $("mint"), contBtn = $("continue"), restBtn = $("restart");
+const gameArea = $("gameArea"), msg = $("message"), seqDiv = $("sequence-display"), inputDiv = $("input-area");
+const lvlDiv = $("level"), timeDiv = $("timer");
+
+// 0.1 USDC ÖDEME
+startBtn.onclick = async () => {
+  startBtn.disabled = true; startBtn.textContent = "Cüzdan bağlanıyor...";
+  try {
+    const modal = new WalletConnectModal.Modal({projectId: PROJECT_ID, chains: ["eip155:8453"]});
+    const {connector} = await modal.connect();
+    const client = viem.createWalletClient({connector, chain: viem.base});
+
+    startBtn.textContent = "0.1 USDC gönderiliyor...";
+    await client.writeContract({
+      address: USDC,
+      abi: [{"inputs":[{"type":"address"},{"type":"uint256"}],"name":"transfer","outputs":[{"type":"bool"}],"stateMutability":"nonpayable","type":"function"}],
+      functionName: "transfer",
+      args: [MY_WALLET, 100_000n] // 0.1 USDC
+    });
+
+    startBtn.classList.add("hidden");
+    gameArea.classList.remove("hidden");
+    msg.textContent = "ÖDEME BAŞARILI! Oyun başlıyor...";
+    setTimeout(nextLevel, 1500);
+  } catch(e) {
+    console.error(e);
+    startBtn.textContent = "İptal edildi / Hata - Tekrar dene";
+    startBtn.disabled = false;
+  }
+};
+
+// Seviye mantığı
+function nextLevel() {
+  level++; inputIdx = 0; active = true;
+  clearInterval(timer);
+  lvlDiv.textContent = `Seviye: ${level}`;
+  timeDiv.textContent = "SÜRE: 0.00s";
+  const len = 3 + Math.floor((level-1)/2);
+  const showMs = Math.max(500, 1800 - (level-1)*150);
+  seq = Array.from({length:len},()=>ICONS[Math.floor(Math.random()*5)]);
+
+  msg.textContent = `SEVİYE ${level} – EZBERLE!`;
+  seqDiv.textContent = "3"; setTimeout(()=>seqDiv.textContent="2",400);
+  setTimeout(()=>seqDiv.textContent="1",800);
+  setTimeout(()=>{ seqDiv.textContent = seq.join(" "); },1200);
+  setTimeout(()=>{
+    seqDiv.textContent = "? ".repeat(len).trim();
+    msg.textContent = "ŞİMDİ TIKLA!";
+    inputDiv.classList.remove("disabled");
+    startMs = Date.now();
+    timer = setInterval(()=>{
+      timeDiv.textContent = `SÜRE: ${((Date.now()-startMs)/1000).toFixed(2)}s`;
+    },50);
+  },1200+showMs);
+}
+
+// Tıklama mantığı
+inputDiv.onclick = e => {
+  if(!active || !e.target.dataset.i) return;
+  if(e.target.dataset.i === seq[inputIdx]) {
+    inputIdx++;
+    const arr = seqDiv.textContent.split(" ");
+    arr[inputIdx-1] = seq[inputIdx-1];
+    seqDiv.textContent = arr.join(" ");
+    if(inputIdx === seq.length) {
+      clearInterval(timer); active = false; inputDiv.classList.add("disabled");
+      const took = (Date.now()-startMs)/1000;
+      score += Math.round(level*10000/took);
+
+      if(level === 5) {
+        msg.textContent = `🏆 MÜKEMMEL! 5. seviye tamamlandı – Puan: ${score.toFixed(0)}`;
+        mintBtn.classList.remove("hidden");
+        contBtn.classList.remove("hidden");
+      } else {
+        msg.textContent = `Başarılı! ${took.toFixed(2)}s – Sonraki seviye...`;
+        setTimeout(nextLevel,1800);
+      }
+    }
+  } else { gameOver(); }
+};
+
+function gameOver() {
+  active = false; clearInterval(timer); inputDiv.classList.add("disabled");
+  msg.textContent = `❌ HATA! Seviye: ${level} | Puan: ${score.toFixed(0)}`;
+  restBtn.classList.remove("hidden");
+}
+
+// NFT MINT
+mintBtn.onclick = async () => {
+  mintBtn.disabled = true; mintBtn.textContent = "Cüzdan bağlanıyor...";
+  try {
+    const modal = new WalletConnectModal.Modal({projectId: PROJECT_ID, chains: ["eip155:8453"]});
+    const {connector} = await modal.connect();
+    const client = viem.createWalletClient({connector, chain: viem.base});
+
+    mintBtn.textContent = "Mint onayı bekleniyor...";
+    await client.writeContract({
+      address: ZORA_CONTRACT,
+      abi: [{"inputs":[{"name":"quantity","type":"uint256"}],"name":"mint","outputs":[],"stateMutability":"payable","type":"function"}],
+      functionName: "mint",
+      args: [1n],
+      value: viem.parseEther("0.000777") // Zora mint ücreti
+    });
+
+    mintBtn.textContent = "🎉 NFT MINT EDİLDİ!";
+    mintBtn.style.background = "#39ff14";
+    mintBtn.style.color = "#000";
+  } catch(e) {
+    console.error(e);
+    mintBtn.textContent = "İptal edildi / Hata";
+    mintBtn.disabled = false;
+  }
+};
+
+contBtn.onclick = () => { mintBtn.classList.add("hidden"); contBtn.classList.add("hidden"); nextLevel(); };
+restBtn.onclick = () => location.reload();
+</script>
+</body>
+</html>
